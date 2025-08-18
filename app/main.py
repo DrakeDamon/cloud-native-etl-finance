@@ -103,9 +103,11 @@ class CoinGeckoExtractor:
         self.demo_api_key = (demo_api_key or "").strip()
         self.session = requests.Session()
         
-        # 🔐 Add header + a friendly UA (some APIs dislike the default python-requests UA)
+        # 🔐 Set up headers for authentication and user agent
+        self.headers = {}
         if self.demo_api_key:
-            self.session.headers.update({"x-cg-demo-api-key": self.demo_api_key})
+            self.headers["x-cg-demo-api-key"] = self.demo_api_key
+        self.headers["User-Agent"] = "cloud-native-etl-finance/1.0"
         self.session.headers.update({
             "Accept": "application/json",
             "User-Agent": "cloud-native-etl-finance/1.0 (+github.com/anthropics/claude-code)"
@@ -116,10 +118,7 @@ class CoinGeckoExtractor:
         """Optional: sanity check auth using /ping."""
         try:
             url = f"{self.base_url}/ping"
-            params = {}
-            if self.demo_api_key:
-                params["x_cg_demo_api_key"] = self.demo_api_key
-            resp = self.session.get(url, params=params, timeout=self.timeout)
+            resp = self.session.get(url, headers=self.headers, timeout=self.timeout)
             resp.raise_for_status()
             self.logger.info("CoinGecko ping OK")
             return True
@@ -131,19 +130,18 @@ class CoinGeckoExtractor:
         """Fetch historical price data for an asset with retry logic."""
         url = f"{self.base_url}/coins/{asset_id}/market_chart"
 
-        # Interval selection
-        interval = "daily"
+        # Basic params for market_chart endpoint
+        params = {"vs_currency": vs_currency, "days": days}
+        
+        # Only add interval for supported cases (optional parameter)
         try:
             if days != "max" and int(days) <= 90:
-                interval = "hourly"
+                # Note: interval may not be supported in demo plan
+                pass  # Skip interval for demo compatibility
         except (TypeError, ValueError):
-            interval = "daily"
+            pass
 
-        params = {"vs_currency": vs_currency, "days": days, "interval": interval}
-
-        # Public Demo Plan key (as query param), per docs
-        if self.demo_api_key:
-            params["x_cg_demo_api_key"] = self.demo_api_key
+        # Authentication via headers only (more reliable than query params)
 
         for attempt in range(self.max_retries):
             try:
@@ -151,25 +149,14 @@ class CoinGeckoExtractor:
                 if self.rate_limit and attempt == 0:
                     time.sleep(self.rate_limit)
 
-                safe_params = dict(params)
-                if "x_cg_demo_api_key" in safe_params:
-                    safe_params["x_cg_demo_api_key"] = "***redacted***"
                 self.logger.info(
                     "GET %s params=%s (attempt %d/%d)",
                     url,
-                    safe_params,
+                    params,
                     attempt + 1,
                     self.max_retries,
                 )
-                resp = self.session.get(url, params=params, timeout=self.timeout)
-
-                # If 401 and we sent the key in query, retry once with header-only (no query key)
-                if resp.status_code == 401 and "x_cg_demo_api_key" in params:
-                    self.logger.warning("401 with query param; retrying with header-only auth")
-                    params_no_key = dict(params)
-                    params_no_key.pop("x_cg_demo_api_key", None)
-                    time.sleep(0.5)
-                    resp = self.session.get(url, params=params_no_key, timeout=self.timeout)
+                resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
 
                 # Clearer 401/403 diagnostics
                 if resp.status_code in (401, 403):
@@ -204,20 +191,14 @@ class CoinGeckoExtractor:
     def list_coins(self) -> List[Dict]:
         """Get list of all supported coins."""
         url = f"{self.base_url}/coins/list"
-        params = {}
-        if self.demo_api_key:
-            params["x_cg_demo_api_key"] = self.demo_api_key
-        resp = self.session.get(url, params=params, timeout=self.timeout)
+        resp = self.session.get(url, headers=self.headers, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
 
     def supported_vs(self) -> List[str]:
         """Get list of supported vs currencies."""
         url = f"{self.base_url}/simple/supported_vs_currencies"
-        params = {}
-        if self.demo_api_key:
-            params["x_cg_demo_api_key"] = self.demo_api_key
-        resp = self.session.get(url, params=params, timeout=self.timeout)
+        resp = self.session.get(url, headers=self.headers, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
 
@@ -230,9 +211,7 @@ class CoinGeckoExtractor:
             "per_page": per_page,
             "page": 1
         }
-        if self.demo_api_key:
-            params["x_cg_demo_api_key"] = self.demo_api_key
-        resp = self.session.get(url, params=params, timeout=self.timeout)
+        resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
 
@@ -243,9 +222,7 @@ class CoinGeckoExtractor:
             "date": date_dmy,
             "localization": "false"
         }
-        if self.demo_api_key:
-            params["x_cg_demo_api_key"] = self.demo_api_key
-        resp = self.session.get(url, params=params, timeout=self.timeout)
+        resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
 
@@ -256,9 +233,7 @@ class CoinGeckoExtractor:
             "vs_currency": vs,
             "days": days
         }
-        if self.demo_api_key:
-            params["x_cg_demo_api_key"] = self.demo_api_key
-        resp = self.session.get(url, params=params, timeout=self.timeout)
+        resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
 
