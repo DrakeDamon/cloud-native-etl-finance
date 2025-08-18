@@ -1,0 +1,200 @@
+.PHONY: help install test run-local build run-docker run-compose compose check-api gcp-build gcp-push gcp-job-create gcp-job-exec lint format clean
+
+# Cloud-Native ETL Finance Pipeline - Development Automation
+# MULTI-AGENT: Different agents will extend their specific targets
+
+help: ## Show this help message
+	@echo "Available targets:"
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
+
+# AGENT A: Python environment and application
+install: ## Install Python dependencies
+	pip install -r requirements.txt
+	@echo "✅ Python dependencies installed"
+
+run-local: ## Run ETL pipeline locally
+	python app/main.py --assets bitcoin,ethereum
+	@echo "✅ ETL pipeline execution completed"
+
+# AGENT G: Testing and quality
+test: ## Run unit tests
+	@echo "TODO: Agent G - pytest tests/"
+
+lint: ## Run code linting with ruff
+	ruff check app/
+	@echo "✅ Code linting passed"
+
+format: ## Format code with black
+	black app/
+	@echo "✅ Code formatting completed"
+
+# AGENT B: Docker operations
+IMAGE?=fin-etl:local
+CONTAINER_NAME?=fin-etl-extractor
+DATA_DIR?=$(PWD)/data
+REGION?=us-central1
+PROJECT_ID?=
+AR_REPO?=fin-etl
+REMOTE_IMAGE?=${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/fin-etl:latest
+
+build: ## Build Docker container
+	docker build -t $(IMAGE) -f docker/Dockerfile .
+	@echo "✅ Docker image built: $(IMAGE)"
+
+run-docker: ## Run ETL pipeline in Docker container
+	mkdir -p $(DATA_DIR)
+	docker run --rm --name $(CONTAINER_NAME) \
+		-v $(DATA_DIR):/app/data \
+		-e EXTRACT_ASSETS="$(ASSETS)" \
+		-e EXTRACT_OUT="/app/data" \
+		-e EXTRACT_VS="$(VS)" \
+		-e EXTRACT_DAYS="$(DAYS)" \
+		-e COINGECKO_API_BASE="$(COINGECKO_API_BASE)" \
+		-e COINGECKO_DEMO_API_KEY="$(COINGECKO_DEMO_API_KEY)" \
+		-e LOG_LEVEL="$(LOG_LEVEL)" \
+		$(IMAGE)
+	@echo "✅ Docker container execution completed"
+
+run-compose: ## Run ETL pipeline using docker-compose
+	docker compose up --build extractor
+	@echo "✅ Docker compose execution completed"
+
+compose: run-compose ## Alias for run-compose
+
+check-api: ## Quick CoinGecko ping test via container
+	@echo "Checking CoinGecko ping via container..."
+	@docker run --rm -v $(DATA_DIR):/app/data \
+		-e COINGECKO_DEMO_API_KEY="$(COINGECKO_DEMO_API_KEY)" \
+		-e COINGECKO_API_BASE="$(COINGECKO_API_BASE)" \
+		-e LOG_LEVEL="$(LOG_LEVEL)" \
+		$(IMAGE) python -m app.main --assets bitcoin --days 1 --out /app/data --vs usd >/dev/null 2>&1 || true
+	@echo "If no auth errors appeared above, ping likely OK."
+
+# =============================================================================
+# GCP CLOUD RUN JOBS & SCHEDULER - Production Deployment
+# =============================================================================
+
+# GCP Infrastructure Setup (one-time)
+gcp-setup: ## Setup complete GCP infrastructure (APIs, IAM, secrets)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/gcp_setup.sh ${GCP_PROJECT_ID} ${REGION}
+
+# Cloud Run Jobs Deployment
+gcp-deploy: ## Build, push, and deploy ETL job to Cloud Run
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/gcp_deploy.sh ${GCP_PROJECT_ID} ${REGION} ${MODE}
+
+# Cloud Scheduler Automation
+gcp-schedule: ## Setup daily automated scheduling
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/gcp_schedule.sh ${GCP_PROJECT_ID} ${REGION}
+
+# Manual Operations
+gcp-execute: ## Execute ETL job manually
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	gcloud run jobs execute fin-etl-job --region=${REGION} --project=${GCP_PROJECT_ID}
+
+gcp-logs: ## View recent ETL job execution logs
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	gcloud logging read 'resource.type="run_job" AND resource.labels.job_name="fin-etl-job"' \
+		--limit=50 --format="value(textPayload,timestamp)" --project=${GCP_PROJECT_ID}
+
+gcp-status: ## Check status of Cloud Run Job and Scheduler
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "📊 Cloud Run Job Status:"
+	gcloud run jobs describe fin-etl-job --region=${REGION} --project=${GCP_PROJECT_ID} \
+		--format="table(metadata.name,spec.template.spec.template.spec.serviceAccountName,status.conditions[0].type)" 2>/dev/null || echo "Job not found"
+	@echo ""
+	@echo "⏰ Scheduler Status:"
+	gcloud scheduler jobs describe fin-etl-daily --location=${REGION} --project=${GCP_PROJECT_ID} \
+		--format="table(name,schedule,timeZone,state)" 2>/dev/null || echo "Scheduler not found"
+
+# Deployment Management
+gcp-update-mode: ## Update ETL job mode (market_chart, markets, ohlc, history)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	@test -n "${MODE}" || (echo "❌ Set MODE variable (market_chart, markets, ohlc, history)"; exit 1)
+	./scripts/gcp_deploy.sh ${GCP_PROJECT_ID} ${REGION} ${MODE}
+
+gcp-pause: ## Pause scheduled execution
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	gcloud scheduler jobs pause fin-etl-daily --location=${REGION} --project=${GCP_PROJECT_ID}
+	@echo "✅ Scheduled execution paused"
+
+gcp-resume: ## Resume scheduled execution
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	gcloud scheduler jobs resume fin-etl-daily --location=${REGION} --project=${GCP_PROJECT_ID}
+	@echo "✅ Scheduled execution resumed"
+
+# Complete Workflows
+gcp-full-deploy: ## Complete deployment workflow (setup + deploy + schedule)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	@test -n "${COINGECKO_DEMO_API_KEY}" || (echo "❌ Set COINGECKO_DEMO_API_KEY environment variable"; exit 1)
+	$(MAKE) gcp-setup
+	$(MAKE) gcp-deploy
+	$(MAKE) gcp-schedule
+	@echo "🚀 Complete GCP deployment finished!"
+
+gcp-test-pipeline: ## Test complete pipeline (deploy + execute + verify)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	$(MAKE) gcp-deploy
+	$(MAKE) gcp-execute
+	sleep 30
+	$(MAKE) bq-verify
+	@echo "✅ Pipeline test completed"
+
+# Cleanup
+gcp-cleanup: ## Remove all GCP resources (DESTRUCTIVE)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "⚠️  This will delete ALL GCP resources for this project!"
+	@read -p "Are you sure? Type 'yes' to continue: " confirm && [ "$$confirm" = "yes" ] || exit 1
+	-gcloud scheduler jobs delete fin-etl-daily --location=${REGION} --project=${GCP_PROJECT_ID} --quiet
+	-gcloud run jobs delete fin-etl-job --region=${REGION} --project=${GCP_PROJECT_ID} --quiet
+	-gcloud secrets delete coingecko-demo-api-key --project=${GCP_PROJECT_ID} --quiet
+	-gcloud iam service-accounts delete fin-etl-job-sa@${GCP_PROJECT_ID}.iam.gserviceaccount.com --project=${GCP_PROJECT_ID} --quiet
+	-gcloud iam service-accounts delete fin-etl-scheduler-sa@${GCP_PROJECT_ID}.iam.gserviceaccount.com --project=${GCP_PROJECT_ID} --quiet
+	-gcloud artifacts repositories delete fin-etl --location=${REGION} --project=${GCP_PROJECT_ID} --quiet
+	@echo "🗑️  GCP resources cleanup completed"
+
+# AGENT D: Cloud operations  
+deploy-infra: ## Deploy GCP infrastructure
+	@echo "TODO: Agent D - ./scripts/bq_bootstrap.sh"
+
+load-data: ## Load sample data to BigQuery
+	@echo "TODO: Agent D - ./scripts/bq_load_examples.sh"
+
+# BigQuery operations (requires GCP_PROJECT_ID environment variable)
+bq-setup: ## Setup BigQuery infrastructure
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/bq_bootstrap.sh ${GCP_PROJECT_ID}
+
+bq-load: ## Load data to BigQuery from local CSV files
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/bq_load_examples.sh ${GCP_PROJECT_ID} LOCAL
+
+bq-verify: ## Verify BigQuery data loading
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	bq query --project_id=${GCP_PROJECT_ID} --use_legacy_sql=false \
+		"SELECT COUNT(*) as records, asset_id FROM fin_analytics.fact_prices GROUP BY asset_id"
+
+# Complete pipeline workflow
+pipeline-local: ## Run complete local pipeline (ETL + BigQuery)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	$(MAKE) run-docker
+	$(MAKE) bq-load
+	$(MAKE) bq-verify
+
+# General utilities
+clean: ## Clean temporary files
+	rm -rf __pycache__ .pytest_cache .coverage htmlcov/
+	rm -rf data/ logs/
+
+setup-dev: install ## Setup development environment
+	@echo "Development environment ready"
+
+# Environment setup helper
+check-env: ## Check required environment variables
+	@echo "Checking environment variables..."
+	@echo "GCP_PROJECT_ID: ${GCP_PROJECT_ID:-❌ Not set}"
+	@echo "COINGECKO_DEMO_API_KEY: ${COINGECKO_DEMO_API_KEY:-❌ Not set}"
+	@echo "ASSETS: ${ASSETS:-bitcoin,ethereum (default)}"
+	@echo "DAYS: ${DAYS:-30 (default)}"

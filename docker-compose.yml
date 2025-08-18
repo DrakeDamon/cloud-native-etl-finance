@@ -1,0 +1,18 @@
+version: "3.9"
+services:
+  extractor:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: fin-etl-extractor
+    volumes:
+      - ./data:/app/data
+    environment:
+      EXTRACT_ASSETS: ${ASSETS:-bitcoin,ethereum}
+      EXTRACT_OUT: /app/data
+      EXTRACT_VS: ${VS:-usd}
+      EXTRACT_DAYS: ${DAYS:-max}
+      COINGECKO_API_BASE: ${COINGECKO_API_BASE:-https://api.coingecko.com/api/v3}
+      COINGECKO_DEMO_API_KEY: ${COINGECKO_DEMO_API_KEY}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: "no"

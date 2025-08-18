@@ -1,0 +1,26 @@
+# Cloud-Native ETL Finance Pipeline configuration
+
+api:
+  coingecko_base_url: ${COINGECKO_API_BASE}
+  demo_api_key: ${COINGECKO_DEMO_API_KEY}
+  rate_limit_delay: 1.5
+  timeout: 60
+  retry_attempts: 3
+
+extract:
+  mode: ${MODE:-market_chart}        # market_chart | markets | history | ohlc
+  assets: ${ASSETS}
+  vs_currency: ${VS}
+  days: ${DAYS}
+  output_dir: ${OUT}
+  log_level: ${LOG_LEVEL}
+  enable_validations: true           # coins/list + supported_vs_currencies on startup
+
+transform:
+  normalize: true
+  output_format: csv
+
+load:
+  # Optional cloud targets (not used by the local run; future-proofing)
+  raw_bucket: ${RAW_BUCKET:-}
+  bigquery_dataset: ${BQ_DATASET:-fin_analytics}
