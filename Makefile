@@ -235,6 +235,42 @@ bq-load-staging-gcs: ## Load CSV files from GCS bucket into staging table
 		"gs://fin-etl-raw-${PROJECT_ID}/normalized/coingecko/*/*.csv"
 	@echo "✅ GCS CSV files loaded into staging table"
 
+bq-load-markets-gcs: ## Load markets mode CSV files from GCS into stg_markets_snapshot
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "Loading markets CSV files from GCS bucket into stg_markets_snapshot..."
+	bq load --project_id=${PROJECT_ID} \
+		--source_format=CSV --skip_leading_rows=1 --autodetect \
+		fin_analytics.stg_markets_snapshot \
+		"gs://fin-etl-raw-${PROJECT_ID}/normalized/coingecko/markets/markets_*.csv"
+	@echo "✅ Markets CSV files loaded into staging table"
+
+bq-load-ohlc-gcs: ## Load OHLC mode CSV files from GCS into stg_ohlc
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "Loading OHLC CSV files from GCS bucket into stg_ohlc..."
+	bq load --project_id=${PROJECT_ID} \
+		--source_format=CSV --skip_leading_rows=1 --autodetect \
+		fin_analytics.stg_ohlc \
+		"gs://fin-etl-raw-${PROJECT_ID}/normalized/coingecko/*/ohlc_*.csv"
+	@echo "✅ OHLC CSV files loaded into staging table"
+
+bq-load-history-gcs: ## Load history mode CSV files from GCS into stg_history_daily
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "Loading history CSV files from GCS bucket into stg_history_daily..."
+	bq load --project_id=${PROJECT_ID} \
+		--source_format=CSV --skip_leading_rows=1 --autodetect \
+		fin_analytics.stg_history_daily \
+		"gs://fin-etl-raw-${PROJECT_ID}/normalized/coingecko/*/history_*.csv"
+	@echo "✅ History CSV files loaded into staging table"
+
+bq-load-all-staging: ## Load all mode CSV files from GCS into respective staging tables
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "Loading all staging tables from GCS bucket..."
+	$(MAKE) bq-load-staging-gcs
+	$(MAKE) bq-load-markets-gcs
+	$(MAKE) bq-load-ohlc-gcs
+	$(MAKE) bq-load-history-gcs
+	@echo "✅ All staging tables loaded from GCS"
+
 bq-verify-staging: ## Verify staging table data
 	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
 	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false \
