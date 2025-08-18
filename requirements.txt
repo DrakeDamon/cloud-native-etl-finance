@@ -12,9 +12,8 @@ pytest-cov==4.1.0
 ruff==0.1.15
 black==23.12.1
 
-# Cloud Dependencies (Stubs only - Agent A does not use these)
-# google-cloud-storage>=2.10.0
-# google-cloud-bigquery>=3.11.0
+# Cloud Dependencies for Production GCS Upload
+google-cloud-storage>=2.10.0
 
 # Note: Pandas removed - not needed for simple JSON/CSV processing
-# Note: GCP libraries commented out - Agent A only implements upload stubs
+# Note: BigQuery library not needed - using bq CLI for data loading

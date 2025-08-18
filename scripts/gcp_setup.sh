@@ -88,7 +88,8 @@ gcloud services enable \
     logging.googleapis.com \
     cloudbuild.googleapis.com \
     iamcredentials.googleapis.com \
-    cloudresourcemanager.googleapis.com
+    cloudresourcemanager.googleapis.com \
+    storage.googleapis.com
 
 log_success "All required APIs enabled"
 
@@ -107,6 +108,36 @@ fi
 log_info "Configuring Docker authentication..."
 gcloud auth configure-docker "${REGION}-docker.pkg.dev" -q
 log_success "Docker authentication configured"
+
+# Create GCS bucket for data storage
+BUCKET_NAME="fin-etl-raw-${PROJECT_ID}"
+log_info "Creating GCS bucket for data storage..."
+if gsutil ls -b "gs://$BUCKET_NAME" >/dev/null 2>&1; then
+    log_info "GCS bucket '$BUCKET_NAME' already exists"
+else
+    gsutil mb -p "$PROJECT_ID" -l "$REGION" "gs://$BUCKET_NAME"
+    
+    # Enable versioning for data protection
+    gsutil versioning set on "gs://$BUCKET_NAME"
+    
+    # Set lifecycle policy to clean up old files (optional)
+    cat > /tmp/lifecycle.json << EOF
+{
+  "lifecycle": {
+    "rule": [
+      {
+        "action": {"type": "Delete"},
+        "condition": {"age": 365}
+      }
+    ]
+  }
+}
+EOF
+    gsutil lifecycle set /tmp/lifecycle.json "gs://$BUCKET_NAME"
+    rm /tmp/lifecycle.json
+    
+    log_success "GCS bucket '$BUCKET_NAME' created with versioning and lifecycle policy"
+fi
 
 # Step 3: Create and store secrets in Secret Manager
 log_info "Creating secrets in Secret Manager..."
@@ -210,6 +241,7 @@ log_success "GCP Infrastructure setup completed successfully!"
 echo
 echo "📋 Created Resources:"
 echo "├── Artifact Registry Repository: ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}"
+echo "├── GCS Bucket: gs://fin-etl-raw-${PROJECT_ID}"
 echo "├── Secret Manager Secret: coingecko-demo-api-key"
 echo "├── Job Service Account: ${JOB_SA}"
 echo "├── Scheduler Service Account: ${SCHEDULER_SA}"

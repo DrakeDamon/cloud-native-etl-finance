@@ -335,9 +335,41 @@ class FileManager:
         self.logger.info("CSV (%d rows) -> %s", len(rows), path)
         return str(path)
 
+    def upload_to_gcs(self, local_path: str, gcs_path: str, bucket_name: str = None) -> bool:
+        """Upload file to Google Cloud Storage."""
+        try:
+            # Import here to handle environments without GCS library
+            from google.cloud import storage
+            
+            # Default bucket name based on project
+            if not bucket_name:
+                project_id = os.getenv('GCP_PROJECT_ID', os.getenv('PROJECT_ID'))
+                if project_id:
+                    bucket_name = f"fin-etl-raw-{project_id}"
+                else:
+                    self.logger.warning("No bucket name or project ID found, skipping GCS upload")
+                    return False
+            
+            # Initialize client (uses default credentials)
+            client = storage.Client()
+            bucket = client.bucket(bucket_name)
+            blob = bucket.blob(gcs_path)
+            
+            # Upload the file
+            blob.upload_from_filename(local_path)
+            self.logger.info("GCS upload: %s -> gs://%s/%s", local_path, bucket_name, gcs_path)
+            return True
+            
+        except ImportError:
+            self.logger.warning("google-cloud-storage not available, skipping GCS upload")
+            return False
+        except Exception as e:
+            self.logger.error("GCS upload failed: %s", str(e))
+            return False
+    
     def upload_to_gcs_stub(self, local_path: str, gcs_path: str) -> bool:
-        self.logger.info("GCS stub: %s -> %s", local_path, gcs_path)
-        return True
+        """Legacy stub method for backward compatibility."""
+        return self.upload_to_gcs(local_path, gcs_path)
 
 
 # -----------------------------
@@ -432,8 +464,8 @@ def main():
                 total_rows += len(rows)
 
             if raw_path and csv_path:
-                files.upload_to_gcs_stub(raw_path, f"raw/coingecko/{asset}/{Path(raw_path).name}")
-                files.upload_to_gcs_stub(csv_path, f"normalized/coingecko/{asset}/{Path(csv_path).name}")
+                files.upload_to_gcs(raw_path, f"raw/coingecko/{asset}/{Path(raw_path).name}")
+                files.upload_to_gcs(csv_path, f"normalized/coingecko/{asset}/{Path(csv_path).name}")
 
     elif mode == "markets":
         # Snapshot for many coins at once
