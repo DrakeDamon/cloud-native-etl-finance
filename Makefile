@@ -138,6 +138,20 @@ gcp-full-deploy: ## Complete deployment workflow (setup + deploy + schedule)
 	$(MAKE) gcp-schedule
 	@echo "🚀 Complete GCP deployment finished!"
 
+gcp-full-automation: ## Complete automated pipeline (infrastructure + multi-mode scheduling + BigQuery automation)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	@test -n "${COINGECKO_DEMO_API_KEY}" || (echo "❌ Set COINGECKO_DEMO_API_KEY environment variable"; exit 1)
+	$(MAKE) gcp-setup
+	$(MAKE) bq-create-staging
+	$(MAKE) gcp-deploy
+	$(MAKE) gcp-schedule-multi
+	$(MAKE) bq-setup-scheduled
+	@echo "🎉 Complete automated ETL pipeline deployed!"
+	@echo "   ✅ Infrastructure: GCS bucket, Cloud Run Jobs, Scheduler"
+	@echo "   ✅ Multi-mode ETL: market-chart, markets, ohlc, history"
+	@echo "   ✅ BigQuery: Staging tables + automated fact table refresh"
+	@echo "   ✅ Monitoring: Data quality checks every 6 hours"
+
 gcp-test-pipeline: ## Test complete pipeline (deploy + execute + verify)
 	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
 	$(MAKE) gcp-deploy
@@ -284,6 +298,10 @@ bq-verify-fact: ## Verify fact table data with analytics
 	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
 	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false \
 		"SELECT asset_id, COUNT(*) as days_of_data, MIN(price_date) as first_date, MAX(price_date) as last_date, ROUND(AVG(close), 2) as avg_price FROM fin_analytics.fact_prices GROUP BY asset_id ORDER BY asset_id"
+
+bq-setup-scheduled: ## Setup BigQuery scheduled queries for automated refresh
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/setup_bq_scheduled_queries.sh ${PROJECT_ID} ${REGION}
 
 # Complete pipeline workflow for staging
 pipeline-staging: ## Complete pipeline: extract → load staging → build fact table (local)
