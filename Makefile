@@ -89,6 +89,10 @@ gcp-schedule: ## Setup daily automated scheduling
 	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
 	./scripts/gcp_schedule.sh ${GCP_PROJECT_ID} ${REGION}
 
+gcp-schedule-multi: ## Setup multi-mode automated scheduling (market-chart, markets, ohlc, history)
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	./scripts/gcp_schedule_multi.sh ${GCP_PROJECT_ID} ${REGION}
+
 # Manual Operations
 gcp-execute: ## Execute ETL job manually
 	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
