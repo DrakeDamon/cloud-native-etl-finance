@@ -24,9 +24,9 @@ daily AS (
   SELECT
     price_date,
     asset_id,
-    price  AS close,
-    volume,
-    market_cap
+    CAST(price AS NUMERIC)  AS close,
+    CAST(volume AS NUMERIC) AS volume,
+    CAST(market_cap AS NUMERIC) AS market_cap
   FROM ranked
   WHERE rn = 1
 ),
@@ -90,8 +90,7 @@ SELECT
   golden_cross_signal,
   volume_ratio_30d,
   CURRENT_TIMESTAMP() AS calculated_at
-FROM signals
-ORDER BY asset_id, price_date;
+FROM signals;
 
 -- Example verification queries:
 -- SELECT asset_id, price_date, close, ma7, ma30, daily_return

@@ -28,9 +28,9 @@ daily AS (
   SELECT
     price_date,
     asset_id,
-    price  AS close,
-    volume,
-    market_cap
+    CAST(price AS NUMERIC)  AS close,
+    CAST(volume AS NUMERIC) AS volume,
+    CAST(market_cap AS NUMERIC) AS market_cap
   FROM ranked
   WHERE rn = 1
 ),
