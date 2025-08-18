@@ -1,0 +1,11 @@
+crypto_analytics:
+  target: prod
+  outputs:
+    prod:
+      type: bigquery
+      method: oauth
+      project: {{ env_var('GCP_PROJECT_ID') }}
+      dataset: fin_analytics
+      threads: 4
+      timeout_seconds: 300
+      location: US

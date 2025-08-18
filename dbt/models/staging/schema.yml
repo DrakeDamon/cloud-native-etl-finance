@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: stg_prices
+    description: "Staging view over raw normalized per-asset price rows from CoinGecko"
+    columns:
+      - name: timestamp
+        description: "UTC timestamp of observation"
+        tests: [not_null]
+      - name: asset_id
+        description: "CoinGecko asset id (e.g., bitcoin)"
+        tests: [not_null]
+      - name: price
+        description: "Last price at observation"
+        tests:
+          - not_null
+
+  - name: dim_asset
+    description: "Distinct assets observed in staging"
+    columns:
+      - name: asset_id
+        tests: [not_null, unique]
+
+  - name: fact_prices_curated
+    description: "Curated prices + analytics (view over fin_analytics.fact_prices)"
+    columns:
+      - name: price_date
+        tests: [not_null]
+      - name: asset_id
+        tests: [not_null]

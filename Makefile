@@ -1,4 +1,4 @@
-.PHONY: help install test run-local build run-docker run-compose compose check-api gcp-build gcp-push gcp-job-create gcp-job-exec lint format clean
+.PHONY: help install test dq-check dbt-run dbt-test dbt-docs tf-validate run-local build run-docker run-compose compose check-api gcp-build gcp-push gcp-job-create gcp-job-exec lint format clean
 
 # Cloud-Native ETL Finance Pipeline - Development Automation
 # MULTI-AGENT: Different agents will extend their specific targets
@@ -19,6 +19,23 @@ run-local: ## Run ETL pipeline locally
 # AGENT G: Testing and quality
 test: ## Run unit tests
 	@echo "TODO: Agent G - pytest tests/"
+
+dq-check: ## Run Great Expectations data quality checks
+	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
+	python scripts/run_ge_quality_check.py
+	@echo "✅ Data quality check completed"
+
+dbt-run: ## Run dbt models
+	dbt run --project-dir dbt
+
+dbt-test: ## Run dbt tests
+	dbt test --project-dir dbt
+
+dbt-docs: ## Generate dbt documentation
+	dbt docs generate --project-dir dbt
+
+tf-validate: ## Validate Terraform configuration
+	cd terraform && terraform fmt -recursive && terraform validate
 
 lint: ## Run code linting with ruff
 	ruff check app/

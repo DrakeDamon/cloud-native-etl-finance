@@ -1,0 +1,10 @@
+name: fact_prices_checkpoint
+config_version: 1.0
+class_name: Checkpoint
+run_name_template: "%Y%m%d-%H%M%S-fact_prices"
+validations:
+  - batch_request:
+      datasource_name: bigquery_fin
+      data_connector_name: default_inferred_data_connector_name
+      data_asset_name: fin_analytics.fact_prices
+    expectation_suite_name: fact_prices_suite
