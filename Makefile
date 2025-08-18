@@ -191,6 +191,60 @@ clean: ## Clean temporary files
 setup-dev: install ## Setup development environment
 	@echo "Development environment ready"
 
+# BigQuery fact table operations
+PROJECT_ID ?= $(GCP_PROJECT_ID)
+LOCATION   ?= US
+SINCE_DAYS ?= 120
+
+bq-create-staging: ## Create staging table for raw price data
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false < sql/00_create_stg_prices.sql
+	@echo "✅ Staging table fin_analytics.stg_prices created"
+
+bq-build-fact: ## Full rebuild of fact_prices table from staging data
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false < sql/build_fact_prices.sql
+	@echo "✅ fact_prices table rebuilt from all staging data"
+
+bq-build-fact-inc: ## Incremental refresh of fact_prices (last N days, default 120)
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false \
+		--parameter=since_days:INT64:${SINCE_DAYS} < sql/build_fact_prices_incremental.sql
+	@echo "✅ fact_prices table incrementally refreshed for last ${SINCE_DAYS} days"
+
+bq-load-staging: ## Load CSV files into staging table
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "Loading CSV files from ./data/normalized/coingecko/ into staging..."
+	@for asset_dir in ./data/normalized/coingecko/*/; do \
+		if [ -d "$$asset_dir" ] && [ -n "$$(ls -A $$asset_dir/*.csv 2>/dev/null)" ]; then \
+			echo "Loading $$asset_dir*.csv..."; \
+			bq load --project_id=${PROJECT_ID} \
+				--source_format=CSV --skip_leading_rows=1 --autodetect \
+				fin_analytics.stg_prices \
+				$$asset_dir*.csv; \
+		fi; \
+	done
+	@echo "✅ CSV files loaded into staging table"
+
+bq-verify-staging: ## Verify staging table data
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false \
+		"SELECT COUNT(*) as total_rows, COUNT(DISTINCT asset_id) as unique_assets, MIN(timestamp) as earliest_data, MAX(timestamp) as latest_data FROM fin_analytics.stg_prices"
+
+bq-verify-fact: ## Verify fact table data with analytics
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	bq query --project_id=${PROJECT_ID} --use_legacy_sql=false \
+		"SELECT asset_id, COUNT(*) as days_of_data, MIN(price_date) as first_date, MAX(price_date) as last_date, ROUND(AVG(close), 2) as avg_price FROM fin_analytics.fact_prices GROUP BY asset_id ORDER BY asset_id"
+
+# Complete pipeline workflow for staging
+pipeline-staging: ## Complete pipeline: extract → load staging → build fact table
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	$(MAKE) run-docker
+	$(MAKE) bq-load-staging
+	$(MAKE) bq-build-fact
+	$(MAKE) bq-verify-fact
+	@echo "🚀 Complete staging pipeline executed successfully"
+
 # Environment setup helper
 check-env: ## Check required environment variables
 	@echo "Checking environment variables..."
