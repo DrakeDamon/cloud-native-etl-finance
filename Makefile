@@ -212,7 +212,7 @@ bq-build-fact-inc: ## Incremental refresh of fact_prices (last N days, default 1
 		--parameter=since_days:INT64:${SINCE_DAYS} < sql/build_fact_prices_incremental.sql
 	@echo "✅ fact_prices table incrementally refreshed for last ${SINCE_DAYS} days"
 
-bq-load-staging: ## Load CSV files into staging table
+bq-load-staging: ## Load CSV files from local data directory into staging table
 	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
 	@echo "Loading CSV files from ./data/normalized/coingecko/ into staging..."
 	@for asset_dir in ./data/normalized/coingecko/*/; do \
@@ -224,7 +224,16 @@ bq-load-staging: ## Load CSV files into staging table
 				$$asset_dir*.csv; \
 		fi; \
 	done
-	@echo "✅ CSV files loaded into staging table"
+	@echo "✅ Local CSV files loaded into staging table"
+
+bq-load-staging-gcs: ## Load CSV files from GCS bucket into staging table
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	@echo "Loading CSV files from GCS bucket gs://fin-etl-raw-${PROJECT_ID}/normalized/coingecko/ into staging..."
+	bq load --project_id=${PROJECT_ID} \
+		--source_format=CSV --skip_leading_rows=1 --autodetect \
+		fin_analytics.stg_prices \
+		"gs://fin-etl-raw-${PROJECT_ID}/normalized/coingecko/*/*.csv"
+	@echo "✅ GCS CSV files loaded into staging table"
 
 bq-verify-staging: ## Verify staging table data
 	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
@@ -237,13 +246,23 @@ bq-verify-fact: ## Verify fact table data with analytics
 		"SELECT asset_id, COUNT(*) as days_of_data, MIN(price_date) as first_date, MAX(price_date) as last_date, ROUND(AVG(close), 2) as avg_price FROM fin_analytics.fact_prices GROUP BY asset_id ORDER BY asset_id"
 
 # Complete pipeline workflow for staging
-pipeline-staging: ## Complete pipeline: extract → load staging → build fact table
+pipeline-staging: ## Complete pipeline: extract → load staging → build fact table (local)
 	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
 	$(MAKE) run-docker
 	$(MAKE) bq-load-staging
 	$(MAKE) bq-build-fact
 	$(MAKE) bq-verify-fact
-	@echo "🚀 Complete staging pipeline executed successfully"
+	@echo "🚀 Complete local staging pipeline executed successfully"
+
+pipeline-cloud: ## Complete cloud pipeline: execute job → load from GCS → build fact table
+	@test -n "${PROJECT_ID}" || (echo "❌ Set PROJECT_ID or GCP_PROJECT_ID environment variable"; exit 1)
+	$(MAKE) gcp-execute
+	@echo "⏳ Waiting 30 seconds for Cloud Run job to complete..."
+	@sleep 30
+	$(MAKE) bq-load-staging-gcs
+	$(MAKE) bq-build-fact-inc
+	$(MAKE) bq-verify-fact
+	@echo "🚀 Complete cloud pipeline executed successfully"
 
 # Environment setup helper
 check-env: ## Check required environment variables
