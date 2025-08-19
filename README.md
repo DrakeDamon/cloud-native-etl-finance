@@ -14,6 +14,15 @@ Automatically extracts cryptocurrency market data, processes it into analytics-r
 
 ## 🚀 Quick Start
 
+### ⚡ **5-Minute Quickstart**
+```bash
+export GCP_PROJECT_ID=fin-etl-project
+export COINGECKO_DEMO_API_KEY=CG-xxxx
+make tf-all
+make pipeline-local
+# Open Looker Studio → connect to fin_analytics.fact_prices
+```
+
 ### 🖥️ **Local Development** (5 minutes)
 ```bash
 # 1. Clone and setup

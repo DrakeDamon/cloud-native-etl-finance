@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.5.0"
   required_providers {
     google = {
       source  = "hashicorp/google"
@@ -14,7 +14,7 @@ provider "google" {
 }
 
 variable "project_id" {}
-variable "region"   { default = "us-central1" }
+variable "region" { default = "us-central1" }
 variable "location" { default = "US" }
 
 # Enable core services
@@ -72,6 +72,20 @@ resource "google_project_iam_member" "bq_data_editor" {
   member  = "serviceAccount:${google_service_account.etl.email}"
 }
 
-output "bucket_name"   { value = google_storage_bucket.fin_raw.name }
-output "dataset_id"    { value = google_bigquery_dataset.fin_analytics.dataset_id }
-output "etl_sa_email"  { value = google_service_account.etl.email }
+# Allow ETL SA to write objects to the bucket
+resource "google_storage_bucket_iam_member" "etl_bucket_writer" {
+  bucket = google_storage_bucket.fin_raw.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.etl.email}"
+}
+
+# (Optional, tighter) dataset-scoped editor
+resource "google_bigquery_dataset_access" "etl_dataset_editor" {
+  dataset_id    = google_bigquery_dataset.fin_analytics.dataset_id
+  role          = "roles/bigquery.dataEditor"
+  user_by_email = google_service_account.etl.email
+}
+
+output "bucket_name" { value = google_storage_bucket.fin_raw.name }
+output "dataset_id" { value = google_bigquery_dataset.fin_analytics.dataset_id }
+output "etl_sa_email" { value = google_service_account.etl.email }

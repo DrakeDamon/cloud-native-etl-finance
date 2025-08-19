@@ -1,0 +1,6 @@
+# Terraform local state & artifacts
+*.tfstate
+*.tfstate.*
+.terraform/
+plan.tfplan
+terraform.tfvars

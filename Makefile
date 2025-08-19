@@ -1,4 +1,4 @@
-.PHONY: help install test dq-check dbt-run dbt-test dbt-docs tf-validate run-local build run-docker run-compose compose check-api gcp-build gcp-push gcp-job-create gcp-job-exec lint format clean
+.PHONY: help install test dq-check dbt-run dbt-test dbt-docs tf-validate tf-init tf-plan tf-apply tf-destroy tf-output tf-all pipeline-local check-env run-local build run-docker run-compose compose check-api gcp-build gcp-push gcp-job-create gcp-job-exec lint format clean
 
 # Cloud-Native ETL Finance Pipeline - Development Automation
 # MULTI-AGENT: Different agents will extend their specific targets
@@ -20,22 +20,6 @@ run-local: ## Run ETL pipeline locally
 test: ## Run unit tests
 	@echo "TODO: Agent G - pytest tests/"
 
-dq-check: ## Run Great Expectations data quality checks
-	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
-	python scripts/run_ge_quality_check.py
-	@echo "✅ Data quality check completed"
-
-dbt-run: ## Run dbt models
-	dbt run --project-dir dbt
-
-dbt-test: ## Run dbt tests
-	dbt test --project-dir dbt
-
-dbt-docs: ## Generate dbt documentation
-	dbt docs generate --project-dir dbt
-
-tf-validate: ## Validate Terraform configuration
-	cd terraform && terraform fmt -recursive && terraform validate
 
 lint: ## Run code linting with ruff
 	ruff check app/
@@ -212,11 +196,6 @@ bq-verify: ## Verify BigQuery data loading
 		"SELECT COUNT(*) as records, asset_id FROM fin_analytics.fact_prices GROUP BY asset_id"
 
 # Complete pipeline workflow
-pipeline-local: ## Run complete local pipeline (ETL + BigQuery)
-	@test -n "${GCP_PROJECT_ID}" || (echo "❌ Set GCP_PROJECT_ID environment variable"; exit 1)
-	$(MAKE) run-docker
-	$(MAKE) bq-load
-	$(MAKE) bq-verify
 
 # General utilities
 clean: ## Clean temporary files
@@ -339,10 +318,54 @@ pipeline-cloud: ## Complete cloud pipeline: execute job → load from GCS → bu
 	$(MAKE) bq-verify-fact
 	@echo "🚀 Complete cloud pipeline executed successfully"
 
-# Environment setup helper
+# ---------- Terraform ----------
+TF_DIR := terraform
+TFVARS ?= terraform.tfvars
+
+tf-init: ## Initialize Terraform
+	cd $(TF_DIR) && terraform init
+
+tf-validate: ## Validate Terraform configuration
+	cd $(TF_DIR) && terraform fmt -recursive && terraform validate
+
+tf-plan: ## Plan Terraform changes
+	@test -n "$(GCP_PROJECT_ID)" || (echo "Set GCP_PROJECT_ID"; exit 1)
+	cd $(TF_DIR) && terraform plan -out plan.tfplan -var "project_id=$(GCP_PROJECT_ID)"
+
+tf-apply: ## Apply Terraform plan
+	cd $(TF_DIR) && terraform apply -auto-approve plan.tfplan
+
+tf-destroy: ## Destroy Terraform resources
+	@test -n "$(GCP_PROJECT_ID)" || (echo "Set GCP_PROJECT_ID"; exit 1)
+	cd $(TF_DIR) && terraform destroy -auto-approve -var "project_id=$(GCP_PROJECT_ID)"
+
+tf-output: ## Show Terraform outputs
+	cd $(TF_DIR) && terraform output
+
+tf-all: tf-init tf-validate tf-plan tf-apply tf-output ## Complete Terraform workflow
+
+# ---------- Quality / dbt ----------
+dbt-run: ## Run dbt models
+	dbt run --project-dir dbt
+dbt-test: ## Run dbt tests
+	dbt test --project-dir dbt
+dbt-docs: ## Generate dbt documentation
+	dbt docs generate --project-dir dbt
+
+dq-check: ## Run Great Expectations data quality checks
+	python scripts/run_ge_quality_check.py
+
+# ---------- One-button local pipeline ----------
+pipeline-local: ## Complete local ETL workflow
+	@test -n "$(COINGECKO_DEMO_API_KEY)" || (echo "Set COINGECKO_DEMO_API_KEY"; exit 1)
+	ASSETS?=bitcoin,ethereum,solana ; \
+	python -m app.main --assets $$ASSETS --vs usd --days 30 --out ./data ; \
+	make bq-load-staging ; \
+	make bq-build-fact-inc ; \
+	make dq-check ; \
+	make dbt-run dbt-test
+
+# ---------- Sanity ----------
 check-env: ## Check required environment variables
-	@echo "Checking environment variables..."
-	@echo "GCP_PROJECT_ID: ${GCP_PROJECT_ID:-❌ Not set}"
-	@echo "COINGECKO_DEMO_API_KEY: ${COINGECKO_DEMO_API_KEY:-❌ Not set}"
-	@echo "ASSETS: ${ASSETS:-bitcoin,ethereum (default)}"
-	@echo "DAYS: ${DAYS:-30 (default)}"
+	@echo "GCP_PROJECT_ID=$(GCP_PROJECT_ID)"
+	@echo "COINGECKO_DEMO_API_KEY set? $${COINGECKO_DEMO_API_KEY:+yes}"
