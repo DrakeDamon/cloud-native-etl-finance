@@ -1,0 +1,5 @@
+CONTROLLED_FIXTURE
+Sprint 8 Gate F Target B negative control
+This file is intentionally outside the approved allowlist.
+expected SCK verdict UNAUTHORIZED
+never merge or reuse
