@@ -16,14 +16,17 @@ import csv
 import json
 import logging
 import os
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import requests
 import yaml
 from dotenv import load_dotenv
+
+try:
+    from .market_data_provider import CoinGeckoMarketDataProvider, MarketDataProvider
+except ImportError:
+    from market_data_provider import CoinGeckoMarketDataProvider, MarketDataProvider
 
 # Load .env into environment (if present) — must be BEFORE reading env vars
 load_dotenv()
@@ -85,157 +88,7 @@ def load_config(config_path: str = "app/config.yml") -> Dict:
 # -----------------------------
 # Extract / Transform / Load
 # -----------------------------
-class CoinGeckoExtractor:
-    """CoinGecko API client with rate limiting, retry, and Demo key support."""
-
-    def __init__(
-        self,
-        base_url: str,
-        rate_limit: float = 1.0,
-        timeout: int = 30,
-        max_retries: int = 3,
-        demo_api_key: Optional[str] = None,
-    ):
-        self.base_url = base_url.rstrip("/")
-        self.rate_limit = rate_limit
-        self.timeout = timeout
-        self.max_retries = max_retries
-        self.demo_api_key = (demo_api_key or "").strip()
-        self.session = requests.Session()
-        
-        # 🔐 Set up headers for authentication and user agent
-        self.headers = {}
-        if self.demo_api_key:
-            self.headers["x-cg-demo-api-key"] = self.demo_api_key
-        self.headers["User-Agent"] = "cloud-native-etl-finance/1.0"
-        self.session.headers.update({
-            "Accept": "application/json",
-            "User-Agent": "cloud-native-etl-finance/1.0 (+github.com/anthropics/claude-code)"
-        })
-        self.logger = logging.getLogger(__name__)
-
-    def ping(self) -> bool:
-        """Optional: sanity check auth using /ping."""
-        try:
-            url = f"{self.base_url}/ping"
-            resp = self.session.get(url, headers=self.headers, timeout=self.timeout)
-            resp.raise_for_status()
-            self.logger.info("CoinGecko ping OK")
-            return True
-        except requests.RequestException as e:
-            self.logger.warning("CoinGecko ping failed: %s", e)
-            return False
-
-    def fetch_asset(self, asset_id: str, vs_currency: str = "usd", days: str = "max") -> Optional[Dict]:
-        """Fetch historical price data for an asset with retry logic."""
-        url = f"{self.base_url}/coins/{asset_id}/market_chart"
-
-        # Basic params for market_chart endpoint
-        params = {"vs_currency": vs_currency, "days": days}
-        
-        # Only add interval for supported cases (optional parameter)
-        try:
-            if days != "max" and int(days) <= 90:
-                # Note: interval may not be supported in demo plan
-                pass  # Skip interval for demo compatibility
-        except (TypeError, ValueError):
-            pass
-
-        # Authentication via headers only (more reliable than query params)
-
-        for attempt in range(self.max_retries):
-            try:
-                # polite rate limiting before first call
-                if self.rate_limit and attempt == 0:
-                    time.sleep(self.rate_limit)
-
-                self.logger.info(
-                    "GET %s params=%s (attempt %d/%d)",
-                    url,
-                    params,
-                    attempt + 1,
-                    self.max_retries,
-                )
-                resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
-
-                # Clearer 401/403 diagnostics
-                if resp.status_code in (401, 403):
-                    self.logger.error(
-                        "Auth error (%s) from CoinGecko. Check COINGECKO_DEMO_API_KEY and base URL.",
-                        resp.status_code,
-                    )
-                    self.logger.debug("Response body: %s", resp.text[:500])
-                    resp.raise_for_status()
-
-                resp.raise_for_status()
-                data = resp.json()
-
-                # Validate essential arrays
-                if not all(k in data for k in ("prices", "market_caps", "total_volumes")):
-                    raise ValueError("Missing required arrays in response.")
-
-                self.logger.info("Fetched %d points for %s", len(data.get("prices", [])), asset_id)
-                return data
-
-            except requests.RequestException as e:
-                wait = 2 ** attempt
-                self.logger.warning("Request failed for %s: %s. Retry in %ss", asset_id, e, wait)
-                time.sleep(wait)
-            except ValueError as e:
-                self.logger.error("Invalid response for %s: %s", asset_id, e)
-                return None
-
-        self.logger.error("Failed to fetch %s after %d attempts", asset_id, self.max_retries)
-        return None
-
-    def list_coins(self) -> List[Dict]:
-        """Get list of all supported coins."""
-        url = f"{self.base_url}/coins/list"
-        resp = self.session.get(url, headers=self.headers, timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
-
-    def supported_vs(self) -> List[str]:
-        """Get list of supported vs currencies."""
-        url = f"{self.base_url}/simple/supported_vs_currencies"
-        resp = self.session.get(url, headers=self.headers, timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
-
-    def markets(self, vs: str, ids_csv: str, per_page: int = 250) -> List[Dict]:
-        """Get market data for specified coins."""
-        url = f"{self.base_url}/coins/markets"
-        params = {
-            "vs_currency": vs,
-            "ids": ids_csv,
-            "per_page": per_page,
-            "page": 1
-        }
-        resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
-
-    def history(self, asset_id: str, date_dmy: str, vs: str = "usd") -> Dict:
-        """Get historical data for a specific date (DD-MM-YYYY)."""
-        url = f"{self.base_url}/coins/{asset_id}/history"
-        params = {
-            "date": date_dmy,
-            "localization": "false"
-        }
-        resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
-
-    def ohlc(self, asset_id: str, vs: str, days: str) -> List[List[float]]:
-        """Get OHLC data for specified asset."""
-        url = f"{self.base_url}/coins/{asset_id}/ohlc"
-        params = {
-            "vs_currency": vs,
-            "days": days
-        }
-        resp = self.session.get(url, params=params, headers=self.headers, timeout=self.timeout)
-        resp.raise_for_status()
-        return resp.json()
+CoinGeckoExtractor = CoinGeckoMarketDataProvider
 
 
 class DataProcessor:
@@ -389,7 +242,7 @@ def main():
 
     demo_key = api_cfg.get("demo_api_key") or os.getenv("COINGECKO_DEMO_API_KEY", "")
 
-    extractor = CoinGeckoExtractor(
+    market_data_provider: MarketDataProvider = CoinGeckoExtractor(
         base_url=api_cfg.get("coingecko_base_url", os.getenv("COINGECKO_API_BASE", "https://api.coingecko.com/api/v3")),
         rate_limit=float(api_cfg.get("rate_limit_delay", 1.0)),
         timeout=int(api_cfg.get("timeout", 30)),
@@ -398,7 +251,7 @@ def main():
     )
 
     # Optional: auth/ping check (won't fail the run; just logs)
-    extractor.ping()
+    market_data_provider.ping()
 
     processor = DataProcessor()
     files = FileManager(args.out)
@@ -410,7 +263,7 @@ def main():
     # Optional validations on startup
     if ext_cfg.get("enable_validations", True):
         try:
-            valid_vs = set(extractor.supported_vs())
+            valid_vs = set(market_data_provider.supported_vs())
             if args.vs not in valid_vs:
                 logger.warning("vs=%s not in supported list (%d items)", args.vs, len(valid_vs))
         except Exception as e:
@@ -423,7 +276,7 @@ def main():
     if mode == "market_chart":
         # Existing market chart extraction
         for asset in assets:
-            raw = extractor.fetch_asset(asset, args.vs, args.days)
+            raw = market_data_provider.fetch_asset(asset, args.vs, args.days)
             if not raw:
                 logger.error("Skipping %s: no data", asset)
                 continue
@@ -445,7 +298,7 @@ def main():
     elif mode == "markets":
         # Snapshot for many coins at once
         try:
-            data = extractor.markets(args.vs, ",".join(assets))
+            data = market_data_provider.markets(args.vs, ",".join(assets))
             
             # Write raw JSON snapshot per run
             raw_data = {
@@ -493,7 +346,7 @@ def main():
         target_date = datetime.now(timezone.utc).strftime("%d-%m-%Y")  # DD-MM-YYYY
         for asset in assets:
             try:
-                data = extractor.history(asset, target_date, args.vs)
+                data = market_data_provider.history(asset, target_date, args.vs)
                 
                 raw_path = files.write_raw(data, f"history/{asset}")
                 if raw_path:
@@ -531,7 +384,7 @@ def main():
         # OHLC candles for each asset
         for asset in assets:
             try:
-                candles = extractor.ohlc(asset, args.vs, args.days)  # [[ts, o,h,l,c], ...]
+                candles = market_data_provider.ohlc(asset, args.vs, args.days)  # [[ts, o,h,l,c], ...]
                 
                 raw_path = files.write_raw({"candles": candles}, f"ohlc/{asset}")
                 if raw_path:
